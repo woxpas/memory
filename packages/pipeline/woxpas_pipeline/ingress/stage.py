@@ -59,14 +59,14 @@ class IngressStage:
         self,
         payload: IngestPayload,
         *,
-        on_duplicate: str = "return_existing",   # return_existing | reject | force_new
+        on_duplicate: str = "return_existing",   # return_existing | fail | create_new
     ) -> tuple[UUID, bool]:
         """Process an inbound ingest payload.
 
         Returns (doc_id, was_new). For duplicates with `return_existing`, returns
         the prior doc_id with was_new=False — adapter / API can decide what to do.
 
-        Raises DuplicateDocument if on_duplicate='reject' and a match exists.
+        Raises DuplicateDocument for a match with fail (or its legacy alias reject).
         """
         env = payload.envelope
         content = payload.content
@@ -80,7 +80,7 @@ class IngressStage:
             doc_repo = DocumentRepo(conn)
             existing = await doc_repo.by_sha256(env.tenant_id, digest_bytes)
             if existing is not None:
-                if on_duplicate == "reject":
+                if on_duplicate in ("fail", "reject"):
                     raise DuplicateDocument(existing["doc_id"])
                 if on_duplicate == "return_existing":
                     log.info("ingress.dedup_hit",
@@ -90,7 +90,7 @@ class IngressStage:
                     # Touch decay signals so it counts as recently re-encountered.
                     await doc_repo.touch_access(env.tenant_id, existing["doc_id"])
                     return existing["doc_id"], False
-                # force_new falls through → store as a new row even if same hash.
+                # create_new (legacy force_new) falls through → store as a new row even if same hash.
 
         # 3. Encrypt + put bytes (outside the write tx; idempotent by content hash).
         dek = await self._ctx.session_dek(env.tenant_id)
